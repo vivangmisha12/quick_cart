@@ -1,6 +1,10 @@
 const Banner = require('../models/Banner');
 const cloudinary = require('../utils/cloudinary');
 const fs = require('fs/promises');
+const { getOrSet, invalidatePrefix } = require('../utils/memoryCache');
+
+const BANNER_CACHE_TTL_MS = 120 * 1000; // 2 minutes
+const invalidateBannersCache = () => invalidatePrefix('banners:');
 
 const uploadBannerToCloudinary = async (file) => {
   if (!file) return '';
@@ -21,7 +25,10 @@ const uploadBannerToCloudinary = async (file) => {
 
 exports.getAllBanners = async (req, res) => {
   try {
-    const banners = await Banner.find().sort({ createdAt: -1 });
+    const banners = await getOrSet('banners:all', BANNER_CACHE_TTL_MS, () =>
+      Banner.find().sort({ createdAt: -1 }).lean()
+    );
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json(banners);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching banners', error: error.message });
@@ -30,7 +37,10 @@ exports.getAllBanners = async (req, res) => {
 
 exports.getActiveBanners = async (req, res) => {
   try {
-    const banners = await Banner.find({ isActive: true }).sort({ createdAt: -1 });
+    const banners = await getOrSet('banners:active', BANNER_CACHE_TTL_MS, () =>
+      Banner.find({ isActive: true }).sort({ createdAt: -1 }).lean()
+    );
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json(banners);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching active banners', error: error.message });
@@ -60,6 +70,7 @@ exports.createBanner = async (req, res) => {
     });
 
     await newBanner.save();
+    invalidateBannersCache();
     res.status(201).json(newBanner);
   } catch (error) {
     res.status(500).json({ message: 'Error creating banner', error: error.message });
@@ -90,6 +101,7 @@ exports.updateBanner = async (req, res) => {
     }
 
     await banner.save();
+    invalidateBannersCache();
     res.json(banner);
   } catch (error) {
     res.status(500).json({ message: 'Error updating banner', error: error.message });
@@ -104,6 +116,7 @@ exports.deleteBanner = async (req, res) => {
     }
 
     await banner.deleteOne();
+    invalidateBannersCache();
     res.json({ message: 'Banner deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: 'Error deleting banner', error: error.message });

@@ -1,6 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const compression = require('compression');
 const path = require('path');
 require('dotenv').config();
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
@@ -40,6 +41,9 @@ if (process.env.ALLOWED_ORIGINS) {
 }
 
 // Middleware
+app.use(compression({
+  threshold: 1024, // Compress responses larger than 1 KB
+}));
 app.use(cors({
   origin: (origin, callback) => {
     // Allow non-browser requests (mobile apps, server-to-server webhooks, curl, postman)
@@ -92,6 +96,10 @@ const connectDB = async () => {
   if (!cachedConnection) {
     cachedConnection = mongoose.connect(process.env.MONGODB_URI, {
       bufferCommands: false,
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
     }).then((conn) => {
       console.log('MongoDB connected successfully');
       return conn;

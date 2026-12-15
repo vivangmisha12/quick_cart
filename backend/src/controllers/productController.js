@@ -1,6 +1,10 @@
 const Product = require('../models/Product');
 const cloudinary = require('../utils/cloudinary');
 const fs = require('fs/promises');
+const { getOrSet, invalidatePrefix } = require('../utils/memoryCache');
+
+const PRODUCT_CACHE_TTL_MS = 60 * 1000; // 60 seconds
+const invalidateProductsCache = () => invalidatePrefix('products:');
 
 const uploadToCloudinary = async (file, folder = 'progicart/products') => {
   if (!file) return { url: '', publicId: '' };
@@ -39,6 +43,16 @@ exports.getAllProducts = async (req, res) => {
     }
     if (trending === 'true') query.isTrending = true;
 
+    // Cache non-search catalog queries in RAM with stampede protection
+    if (!search) {
+      const cacheKey = `products:list:${categoryId || 'all'}:${subcategoryId || 'all'}:${trending || 'any'}`;
+      const products = await getOrSet(cacheKey, PRODUCT_CACHE_TTL_MS, () =>
+        Product.find(query).populate('categoryId', 'name icon').lean()
+      );
+      res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      return res.json(products);
+    }
+
     const products = await Product.find(query)
       .populate('categoryId', 'name icon')
       .lean();
@@ -52,12 +66,14 @@ exports.getAllProducts = async (req, res) => {
 // Get single product
 exports.getProductById = async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id)
-      .populate('categoryId', 'name icon')
-      .lean();
+    const cacheKey = `products:id:${req.params.id}`;
+    const product = await getOrSet(cacheKey, PRODUCT_CACHE_TTL_MS, () =>
+      Product.findById(req.params.id).populate('categoryId', 'name icon').lean()
+    );
     if (!product) {
       return res.status(404).json({ message: 'Product not found' });
     }
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(product);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -68,9 +84,11 @@ exports.getProductById = async (req, res) => {
 exports.getProductsByCategory = async (req, res) => {
   try {
     const { categoryId } = req.params;
-    const products = await Product.find({ categoryId })
-      .populate('categoryId', 'name icon')
-      .lean();
+    const cacheKey = `products:cat:${categoryId}`;
+    const products = await getOrSet(cacheKey, PRODUCT_CACHE_TTL_MS, () =>
+      Product.find({ categoryId }).populate('categoryId', 'name icon').lean()
+    );
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(products);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -80,10 +98,10 @@ exports.getProductsByCategory = async (req, res) => {
 // Get trending products
 exports.getTrendingProducts = async (req, res) => {
   try {
-    const products = await Product.find({ isTrending: true })
-      .populate('categoryId', 'name icon')
-      .limit(10)
-      .lean();
+    const products = await getOrSet('products:trending', PRODUCT_CACHE_TTL_MS, () =>
+      Product.find({ isTrending: true }).populate('categoryId', 'name icon').limit(10).lean()
+    );
+    res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json(products);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -110,6 +128,7 @@ exports.createProduct = async (req, res) => {
       discount,
     });
     await product.save();
+    invalidateProductsCache();
     res.status(201).json({ message: 'Product created', product });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -137,6 +156,7 @@ exports.updateProduct = async (req, res) => {
     }
 
     const product = await Product.findByIdAndUpdate(req.params.id, payload, { new: true });
+    invalidateProductsCache();
     res.json({ message: 'Product updated', product });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -152,6 +172,7 @@ exports.deleteProduct = async (req, res) => {
     }
     await Product.findByIdAndDelete(req.params.id);
     await deleteFromCloudinary(product.imagePublicId);
+    invalidateProductsCache();
     res.json({ message: 'Product deleted' });
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });

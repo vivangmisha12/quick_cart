@@ -2,6 +2,13 @@ const Category = require('../models/Category');
 const mongoose = require('mongoose');
 const cloudinary = require('../utils/cloudinary');
 const fs = require('fs/promises');
+const { getOrSet, invalidatePrefix } = require('../utils/memoryCache');
+
+const CATEGORY_CACHE_TTL_MS = 120 * 1000; // 2 minutes
+const invalidateCategoriesCache = () => {
+  invalidatePrefix('categories:');
+  invalidatePrefix('products:'); // products populate categoryId name/icon
+};
 
 const uploadToCloudinary = async (file, folder = 'progicart/categories') => {
   if (!file) return { url: '', publicId: '' };
@@ -74,7 +81,10 @@ const normalizeBannerPosition = (value, fallback = 'top') => {
 // Get all categories
 exports.getAllCategories = async (req, res) => {
   try {
-    const categories = await Category.find().sort({ displayOrder: 1 }).lean();
+    const categories = await getOrSet('categories:all', CATEGORY_CACHE_TTL_MS, () =>
+      Category.find().sort({ displayOrder: 1 }).lean()
+    );
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json(categories);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -84,10 +94,13 @@ exports.getAllCategories = async (req, res) => {
 // Get category by ID
 exports.getCategoryById = async (req, res) => {
   try {
-    const category = await Category.findById(req.params.id).lean();
+    const category = await getOrSet(`categories:id:${req.params.id}`, CATEGORY_CACHE_TTL_MS, () =>
+      Category.findById(req.params.id).lean()
+    );
     if (!category) {
       return res.status(404).json({ message: 'Category not found' });
     }
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     res.json(category);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -173,6 +186,7 @@ exports.createCategory = async (req, res) => {
       subcategories: parsedSubcategories,
     });
     await category.save();
+    invalidateCategoriesCache();
     res.status(201).json({ message: 'Category created', category });
   } catch (err) {
     console.error('Error creating category:', err);
@@ -272,6 +286,7 @@ exports.updateCategory = async (req, res) => {
     }
 
     const category = await Category.findByIdAndUpdate(req.params.id, payload, { new: true });
+    invalidateCategoriesCache();
     res.json({ message: 'Category updated', category });
   } catch (err) {
     console.error('Error updating category:', err);
@@ -300,6 +315,7 @@ exports.deleteCategory = async (req, res) => {
           .map(sub => deleteFromCloudinary(sub.imagePublicId))
       );
     }
+    invalidateCategoriesCache();
     res.json({ message: 'Category deleted' });
   } catch (err) {
     console.error('Error deleting category:', err);

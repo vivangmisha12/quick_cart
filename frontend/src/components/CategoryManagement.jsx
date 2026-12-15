@@ -243,7 +243,7 @@ const CategoryManagement = () => {
 
     try {
       const updatedSubcategories = [...(category.subcategories || [])];
-      
+
       if (editingSubcategoryId) {
         const index = updatedSubcategories.findIndex(s => s._id === editingSubcategoryId);
         if (index !== -1) {
@@ -265,9 +265,9 @@ const CategoryManagement = () => {
 
       // Build FormData with category info
       const formDataToSend = buildCategoryFormData(category);
-      
+
       // Get the index of the subcategory in the updated list
-      const subcategoryIndex = editingSubcategoryId 
+      const subcategoryIndex = editingSubcategoryId
         ? updatedSubcategories.findIndex(s => s._id === editingSubcategoryId)
         : updatedSubcategories.length - 1;
 

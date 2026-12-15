@@ -2,6 +2,7 @@ const Order = require('../models/Order');
 const Cart = require('../models/Cart');
 const User = require('../models/User');
 const Product = require('../models/Product');
+const { invalidatePrefix } = require('../utils/memoryCache');
 const crypto = require('crypto');
 const {
   ASSIGNMENT_TIMEOUT_MS,
@@ -249,6 +250,7 @@ const createAndDispatchOrder = async ({
   });
 
   await order.save();
+  invalidatePrefix('products:');
 
   // Save full delivery address (flat/houseNo, area, landmark, pincode, coords) onto User record
   const savedAddresses = await upsertUserDeliveryAddress(userId, normalizedShipping, resolvedCoords);
@@ -653,6 +655,7 @@ exports.updateOrderStatus = async (req, res) => {
         )
       );
       console.log(`[Stock Restore] Order ${order._id} cancelled → stock restored for ${order.items.length} items`);
+      invalidatePrefix('products:');
     }
     // ──────────────────────────────────────────────────────────────────────────
 
@@ -674,6 +677,7 @@ exports.updateOrderStatus = async (req, res) => {
     syncDeliveredCodPayment(order, now);
 
     await order.save();
+  invalidatePrefix('products:');
     const populated = await Order.findById(order._id).populate('userId', 'name email phone');
 
     res.json({ message: 'Order status updated', order: populated });
@@ -730,6 +734,7 @@ exports.adminRerouteOrder = async (req, res) => {
         timestamp: now,
       });
       await order.save();
+  invalidatePrefix('products:');
       updatedOrder = order;
     } else {
       updatedOrder = await rerouteOrderToNext(
@@ -888,6 +893,7 @@ exports.deliveryUpdateOrderStatus = async (req, res) => {
         )
       );
       console.log(`[Stock Restore] Order ${order._id} cancelled → stock restored for ${order.items.length} items`);
+      invalidatePrefix('products:');
     }
     // ──────────────────────────────────────────────────────────────────────────
 
@@ -931,6 +937,7 @@ exports.deliveryUpdateOrderStatus = async (req, res) => {
     }
 
     await order.save();
+  invalidatePrefix('products:');
     const populated = await Order.findById(order._id).populate('userId', 'name email phone');
 
     res.json({ message: `Order status updated to ${status}`, order: populated });
